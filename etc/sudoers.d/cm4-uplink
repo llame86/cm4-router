@@ -1,0 +1,3 @@
+# Only the uplink helper may run as root; it validates its own arguments and never takes a
+# password on the command line.
+peng ALL=(root) NOPASSWD: /usr/local/sbin/cm4-uplink *

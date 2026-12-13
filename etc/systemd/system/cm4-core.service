@@ -1,0 +1,28 @@
+[Unit]
+Description=CM4 loopback proxy core
+# Boot order matters once TUN is on: auto-route rewrites ip rules at startup, so the
+# core must not start before some link owns the default route. That link may be eth0 or
+# the Wi-Fi uplink, so wait for a default route rather than for one on a named interface.
+Wants=network-online.target
+After=network-online.target
+[Service]
+User=cm4core
+Group=cm4core
+WorkingDirectory=/var/lib/cm4-core
+StateDirectory=cm4-core
+# TUN mode creates a device and rewrites routes; without these the core runs unprivileged
+# and TUN silently degrades to a core that cannot start.
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
+# network-online can report "online" a moment before the lease lands on this box;
+# wait for the real default route, then give up and let Restart=on-failure retry.
+ExecStartPre=/bin/sh -c 'timeout 120 sh -c "until ip -4 route show default | grep -q .; do sleep 2; done"'
+ExecStart=/opt/cm4-panel/mihomo -d /var/lib/cm4-core -f /etc/cm4-panel/core.yaml
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+UMask=0077
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,14 @@
+# 运行期/私密文件，永不入库
+var/lib/cm4-core/phone-sub.json
+var/lib/cm4-core/phone-sub.prev.json
+var/lib/cm4-core/phone-runtime.yaml
+var/lib/cm4-core/phone.lock
+var/lib/cm4-core/rules/
+etc/cm4-panel/controller-token
+etc/NetworkManager/system-connections/*.nmconnection.local
+
+# 缓存与打包产物
+__pycache__/
+*.pyc
+*.tgz
+*.zip

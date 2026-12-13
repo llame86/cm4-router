@@ -1,0 +1,31 @@
+[Unit]
+Description=CM4 local touchscreen router panel
+After=systemd-user-sessions.service systemd-logind.service plymouth-quit-wait.service
+Wants=systemd-logind.service
+ConditionPathExists=/dev/tty0
+[Service]
+Type=simple
+User=peng
+PAMName=login
+Environment=HOME=/home/peng
+Environment=GDK_BACKEND=x11
+Environment=LIBGL_ALWAYS_SOFTWARE=1
+WorkingDirectory=/opt/cm4-panel
+TTYPath=/dev/tty7
+StandardInput=tty
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+UtmpIdentifier=tty7
+UtmpMode=user
+ExecStart=/usr/bin/startx /opt/cm4-panel/session.sh -- :0 vt7 -keeptty -nolisten tcp
+ExecStartPost=+/usr/bin/chvt 7
+Restart=always
+RestartSec=5
+# startx ignores SIGTERM; kill the whole group so Xorg does not survive and block the next start.
+KillMode=control-group
+TimeoutStopSec=10
+ExecStartPre=+/bin/rm -f /tmp/.X0-lock
+ExecStartPre=+/bin/rm -rf /tmp/.X11-unix/X0
+[Install]
+WantedBy=multi-user.target

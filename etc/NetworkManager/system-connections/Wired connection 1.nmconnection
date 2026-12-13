@@ -1,0 +1,22 @@
+[connection]
+id=Wired connection 1
+uuid=__UUID__
+type=ethernet
+autoconnect-priority=-999
+interface-name=eth0
+timestamp=1797139912
+
+[ethernet]
+
+[ipv4]
+address1=192.168.88.88/24
+dns=127.0.0.1;
+method=manual
+never-default=true
+route-metric=1000
+
+[ipv6]
+addr-gen-mode=default
+method=auto
+
+[proxy]

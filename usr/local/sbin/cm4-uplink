@@ -1,0 +1,71 @@
+#!/bin/sh
+# Root-only helper for the CM4's own Wi-Fi uplink.
+#
+# The uplink is a normal NetworkManager Wi-Fi connection named "cm4-uplink". It is created with
+# autoconnect off and a route metric below the LAN, so the kernel prefers it for the default
+# route only after the panel explicitly brings it up. The password travels on stdin and is
+# written straight into a 0600 keyfile: it never appears in argv, so it cannot be read back
+# from ps, and it is never echoed or logged.
+set -eu
+NAME=cm4-uplink
+DIR=/etc/NetworkManager/system-connections
+FILE=$DIR/$NAME.nmconnection
+
+# glib keyfiles use backslash as the escape character; everything else (spaces, CJK) is literal.
+esc(){ printf '%s' "$1" | sed 's/\\/\\\\/g'; }
+
+case "${1:-}" in
+save)
+  IFS= read -r ssid || true
+  IFS= read -r pw || true
+  [ -n "$ssid" ] || { echo 'empty ssid' >&2; exit 2; }
+  [ "$(printf '%s' "$ssid" | wc -l)" -eq 0 ] || { echo 'ssid contains newline' >&2; exit 2; }
+  umask 077
+  tmp=$(mktemp)
+  {
+    printf '[connection]\nid=%s\nuuid=%s\ntype=wifi\ninterface-name=wlan0\nautoconnect=false\n\n' "$NAME" "$(cat /proc/sys/kernel/random/uuid)"
+    printf '[wifi]\nmode=infrastructure\nssid=%s\n\n' "$(esc "$ssid")"
+    if [ -n "$pw" ]; then printf '[wifi-security]\nkey-mgmt=wpa-psk\npsk=%s\n\n' "$(esc "$pw")"; fi
+    printf '[ipv4]\nmethod=auto\nroute-metric=600\nnever-default=false\n\n[ipv6]\nmethod=disabled\n'
+  } > "$tmp"
+  install -m 600 -o root -g root "$tmp" "$FILE"
+  rm -f "$tmp"
+  nmcli con reload >/dev/null
+  echo saved
+  ;;
+up)
+  nmcli radio wifi on >/dev/null
+  # The uplink is a fallback: it must never outrank the eth0 default route added by
+  # cm4-route-policy (metric 100). Profiles saved before this fix still carry 50, so normalise
+  # it here rather than only at save time.
+  nmcli con mod "$NAME" ipv4.route-metric 600 >/dev/null 2>&1 || true
+  nmcli con up "$NAME" >/dev/null
+  echo up
+  ;;
+down)
+  # Down whatever currently holds wlan0, not only the saved profile: OP_5G or a hand-made
+  # connection may be the active one, and `nmcli con down cm4-uplink` would then be a no-op
+  # that still reports success.
+  active=$(nmcli -t -f NAME,DEVICE con show --active 2>/dev/null | awk -F: '$NF=="wlan0"{print $1;exit}')
+  if [ -n "${active:-}" ]; then nmcli con down "$active" >/dev/null 2>&1 || true; fi
+  echo down
+  ;;
+scan)
+  nmcli -t -f SSID,SIGNAL,SECURITY dev wifi list 2>/dev/null | head -40
+  ;;
+forget)
+  nmcli con delete "$NAME" >/dev/null 2>&1 || true
+  rm -f "$FILE"
+  echo forgotten
+  ;;
+status)
+  nmcli -t -f GENERAL.STATE,IP4.ADDRESS,IP4.GATEWAY dev show wlan0 2>/dev/null || true
+  ;;
+ssid)
+  # The keyfile is 0600 root, so the panel cannot read the SSID on its own. Print it, or nothing
+  # when no connection has been saved yet; never fail, the caller treats an empty answer as unset.
+  if [ -f "$FILE" ]; then nmcli -g 802-11-wireless.ssid con show "$NAME" 2>/dev/null || true; fi
+  ;;
+*)
+  echo 'usage: cm4-uplink save|up|down|scan|forget|status|ssid' >&2; exit 64 ;;
+esac

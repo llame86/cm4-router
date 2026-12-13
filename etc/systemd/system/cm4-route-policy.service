@@ -1,0 +1,8 @@
+[Unit]
+Description=CM4 wired-first egress policy (prefers the router's WAN, falls back to Wi-Fi)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/cm4-route-policy

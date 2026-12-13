@@ -1,0 +1,19 @@
+[Unit]
+Description=Measure proxy node quality (TCP delay and UDP relay)
+Documentation=file:/var/lib/cm4-core/auto-select.json
+After=cm4-core.service network-online.target
+Wants=network-online.target
+ConditionPathExists=/var/lib/cm4-core/phone-sub.json
+[Service]
+Type=oneshot
+User=cm4core
+Group=cm4core
+NoNewPrivileges=true
+ProtectHome=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/cm4-core
+# 开机后可能要先等 Wi-Fi 上行（手动连接最多等 7 分钟）再测 2 分钟，900 秒不够。
+TimeoutStartSec=1500
+UMask=0077
+ExecStart=/usr/bin/python3 -I /opt/cm4-panel/subscription.py autoselect

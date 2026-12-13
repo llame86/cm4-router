@@ -1,0 +1,28 @@
+# mihomo base config (no proxies). subscription.py merges imported nodes into this file.
+# secret is substituted by deploy/install.sh from /etc/cm4-panel/controller-token.
+mixed-port: 17890
+allow-lan: false
+bind-address: 127.0.0.1
+external-controller: 127.0.0.1:19090
+secret: __MIHOMO_SECRET__
+mode: rule
+ipv6: false
+log-level: warning
+rule-providers:
+  ad-domain:
+    type: http
+    behavior: domain
+    format: yaml
+    path: ./rules/ad-domain.yaml
+    url: https://fastly.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/reject.txt
+    interval: 86400
+  cn-cidr:
+    type: http
+    behavior: ipcidr
+    format: yaml
+    path: ./rules/cn-cidr.yaml
+    url: https://fastly.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/cncidr.txt
+    interval: 86400
+rules:
+- RULE-SET,ad-domain,REJECT
+- MATCH,DIRECT

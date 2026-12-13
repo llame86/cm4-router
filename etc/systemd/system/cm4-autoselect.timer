@@ -1,0 +1,11 @@
+[Unit]
+Description=Pick the best proxy node once a day, off-hours, and once after every boot
+[Timer]
+OnCalendar=*-*-* 04:00:00
+RandomizedDelaySec=15m
+# 断电重启后等 uplink 就绪再测一次：service 自己会等到真的有出口（最长 600 秒），
+# 所以这里只负责「开机后 2 分钟开始尝试」。
+OnBootSec=120s
+Persistent=true
+[Install]
+WantedBy=timers.target

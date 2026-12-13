@@ -1,0 +1,62 @@
+# 示例：subscription.py 在 boot/import 时生成的运行配置形态（已去除节点与 secret）。
+# 实际文件 /var/lib/cm4-core/phone-runtime.yaml 由面板导入订阅后自动生成，不要手改。
+mixed-port: 17890
+allow-lan: false
+bind-address: 127.0.0.1
+external-controller: 127.0.0.1:19090
+mode: rule
+ipv6: false
+log-level: warning
+rule-providers:
+  ad-domain:
+    type: http
+    behavior: domain
+    format: yaml
+    path: ./rules/ad-domain.yaml
+    url: https://fastly.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/reject.txt
+    interval: 86400
+  cn-cidr:
+    type: http
+    behavior: ipcidr
+    format: yaml
+    path: ./rules/cn-cidr.yaml
+    url: https://fastly.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/cncidr.txt
+    interval: 86400
+rules:
+- RULE-SET,ad-domain,REJECT
+- RULE-SET,cn-cidr,DIRECT
+- MATCH,手机订阅
+tun:
+  enable: true
+  stack: system
+  device: cm4tun
+  mtu: 1500
+  auto-route: true
+  auto-detect-interface: true
+  strict-route: false
+  dns-hijack:
+  - any:53
+  route-exclude-address:
+  - 192.168.100.0/24
+  - 192.168.88.0/24
+  - 127.0.0.0/8
+  - 169.254.0.0/16
+  - 224.0.0.0/4
+dns:
+  enable: true
+  ipv6: false
+  listen: 127.0.0.1:1053
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-filter:
+  - '*.lan'
+  - '*.local'
+  - localhost
+  - +.msftconnecttest.com
+  - +.msftncsi.com
+  default-nameserver:
+  - 223.5.5.5
+  - 119.29.29.29
+  nameserver:
+  - 223.5.5.5
+  - 119.29.29.29
