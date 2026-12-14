@@ -28,7 +28,7 @@ def safejs(fn,arg):
         if web.get_uri()==URI:web.evaluate_javascript('window.'+fn+' && window.'+fn+'('+json.dumps(arg,ensure_ascii=True)+')',-1,None,None,None,None,None)
         return False
     GLib.idle_add(post)
-state={'iface':'eth0','nodes':[],'groups':{},'subs':[],'mode':'rule','tun':False,'tunup':False,'tunexit':None,'points':[],'devices':[],'devnote':None,'auto':None,'netmode':None,'netmode_note':None,'uplink_dev':None,'lan_ip':None,'lan_gw':None,'router_host':None,'wired':None,'wifi':None,'wifi_hw':None,'wifi_saved':False,'wifi_saved_ssid':None,'wifi_radio':None,'screen':False}; ready=False; busy=threading.Lock(); router_url=None; mode_cache=None; mode_ts=0.0
+state={'iface':'eth0','nodes':[],'groups':{},'subs':[],'mode':'rule','tun':False,'tunup':False,'tunexit':None,'points':[],'devices':[],'devnote':None,'auto':None,'netmode':None,'netmode_note':None,'uplink_dev':None,'lan_ip':None,'lan_gw':None,'router_host':None,'wired':None,'wifi':None,'wifi_hw':None,'wifi_saved':False,'wifi_saved_ssid':None,'wifi_radio':None,'cpu':None,'mem':None,'mempct':None,'screen':False}; ready=False; busy=threading.Lock(); router_url=None; mode_cache=None; mode_ts=0.0
 TUN_DEV='cm4tun'; tun_fail=0
 INFO=('剩余流量','已用流量','套餐到期','到期时间','过期时间','有效期至','距离下次','下次重置','流量重置','重置时间','过滤掉','已过滤','官网','网址','群组','频道','电报','telegram','邀请','注册','购买','续费','请勿','勿删','公告','客服','更新订阅','当前时间','节点数量','使用说明','点击查看')
 def read_public():
@@ -113,6 +113,12 @@ def read_devices():
             # A stok goes stale on its own schedule; one fresh login covers it.
             if not digest:raise
             router_url=miwifi.login(digest);items=miwifi.devices(router_url)
+        # The router names a client from its own DHCP lease; this box uses a static address,
+        # so its cached name can be a hostname from before the rename. Show the live one.
+        me=state.get('lan_ip');host=socket.gethostname()
+        if me:
+            for d in items:
+                if d.get('ip')==me:d['name']=host
         state['devices']=items;state['devnote']=None;read_netmode()
     except Exception as e:
         router_url=None
@@ -233,11 +239,33 @@ def get_uplink():
     if state['wifi_saved']:
         try:state['wifi_saved_ssid']=cmd(['sudo','-n','/usr/local/sbin/cm4-uplink','ssid']) or None
         except Exception:pass
+_CPUPREV=None
+def cpu_use():
+    """Busy share since the previous call (None on the first tick)."""
+    global _CPUPREV
+    try:
+        v=[int(x) for x in Path('/proc/stat').read_text().splitlines()[0].split()[1:]]
+        idle=v[3]+(v[4] if len(v)>4 else 0);total=sum(v);prev=_CPUPREV;_CPUPREV=(total,idle)
+        if not prev or total<=prev[0]:return None
+        dt=total-prev[0];di=idle-prev[1]
+        return max(0,min(100,round(100*(dt-di)/dt)))
+    except Exception:return None
+def mem_use():
+    """(used, total) in kB, from MemAvailable so page cache is not counted as pressure."""
+    try:
+        d={l.split(':',1)[0]:int(l.split()[1]) for l in Path('/proc/meminfo').read_text().splitlines() if ':' in l}
+        total=d['MemTotal'];free=d.get('MemAvailable',d.get('MemFree',0)+d.get('Buffers',0)+d.get('Cached',0))
+        return total-free,total
+    except Exception:return None
 def sample():
     prev=None;hist=collections.deque(maxlen=31);i=0;last=0
     while True:
         try:
             now=time.monotonic();root='/sys/class/net/eth0/';a,b=[int(val(root+'statistics/'+x+'_bytes')) for x in ('rx','tx')];state['link']=val(root+'operstate')=='up';state['temp']=f"{int(val('/sys/class/thermal/thermal_zone0/temp'))/1000:.1f}";u=int(float(val('/proc/uptime').split()[0]));state['uptime']=f'{u//3600} 时 {(u//60)%60} 分';
+            c=cpu_use()
+            if c is not None:state['cpu']=c
+            m=mem_use()
+            if m:state['mem']=f'{m[0]/1048576:.1f} / {m[1]/1048576:.1f} GB';state['mempct']=round(100*m[0]/m[1])
             if prev:
                 dt=now-last;state['rx'],state['tx']=max(0,int((a-prev[0])/dt)),max(0,int((b-prev[1])/dt));hist.append([state['rx'],state['tx']]);state['points']=list(hist)
             prev=(a,b);last=now

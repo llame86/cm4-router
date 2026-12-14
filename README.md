@@ -15,7 +15,7 @@ etc/sudoers.d/cm4-uplink     peng 免密执行 cm4-uplink
 etc/NetworkManager/…         有线（manual 静态）+ 两个无线上行模板（psk 已脱敏）
 etc/systemd/system/          cm4-core / cm4-panel / cm4-route-policy / autoselect / sub-refresh
 opt/cm4-panel/
-  panel.py                   面板后端：总览 / 线路 / 规则 / 设备 / 系统（含自动熄屏）
+  panel.py                   面板后端：总览 / 线路 / 规则 / 设备 / 系统（CPU·内存占用、自动熄屏）
   index.html                 前端单页（800×480）
   subscription.py            订阅解析、节点测速、自动选点（boot/import/refresh/autoselect/rollback）
   pairing.py                 扫码配网（HTTPS 18443 自签证书 + 表单）
@@ -69,6 +69,12 @@ sudo bash /root/cm4-router/deploy/install.sh          # 先 --dry-run 看动作
    ```
 3. **小米路由器**：关 DHCP，LAN 口地址改 `192.168.88.1`，作为 AP/交换机。
 4. **订阅**：面板「规则」页扫码导入，或 `sudo -u cm4core python3 -I /opt/cm4-panel/subscription.py import`。
+5. **主机名**：镜像默认是 `IDEX`，改成 `CM4` 才会以 `CM4.local` 出现在局域网：
+   ```bash
+   sudo hostnamectl set-hostname CM4
+   sudo sed -i 's/^127\.0\.1\.1.*/127.0.1.1 CM4 CM4/' /etc/hosts
+   sudo systemctl restart avahi-daemon
+   ```
 
 ### 核对
 
@@ -106,6 +112,12 @@ eth0 地址与上行方式无关：切有线/无线不改 `192.168.88.88`。唯�
 - `fake-ip-range=198.18.0.1/16`，`/etc/resolv.conf → 127.0.0.1`，dnsmasq `server=127.0.0.1#1053`
 - TUN 劫持所有 `:53`：发往 `192.168.88.1` / `223.5.5.5` 的查询同样返回 `198.18.0.x`，换 DNS 无效
 - 因此任何「校验对端 IP」的程序都会把外网误判为内网；探针请用裸 IP + 204，别用域名
+
+### 系统页（CPU / 内存）
+
+`sample()` 每 2 秒采一次：CPU 用 `/proc/stat` 首行前后差值算忙时占比（第一帧没有基准，显示 `—`）；
+内存用 `MemAvailable` 折算已用，page cache 不计入压力，显示成 `0.4 / 1.8 GB · 24%`。
+两项随 `panelUpdate` 实时刷新，不需要额外守护进程。
 
 ### 自动熄屏（5 分钟）
 
