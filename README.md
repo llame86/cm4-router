@@ -119,6 +119,13 @@ eth0 地址与上行方式无关：切有线/无线不改 `192.168.88.88`。唯�
 内存用 `MemAvailable` 折算已用，page cache 不计入压力，显示成 `0.4 / 1.8 GB · 24%`。
 两项随 `panelUpdate` 实时刷新，不需要额外守护进程。
 
+### 线路页：测延时（全量 · 进度 · 可停止）
+
+- 「快速测延时」（6 并发）与「逐个测延时」（1 并发）测的是**当前筛选下的全部节点**（全部 86 个，或「Quest 候选」子集），不再只测前 24 个。
+- 测试期间按钮区换成「停止测试」，下方出进度条（`done/total` + 已响应数）；`state.job={kind,done,total,ok,started}` 随 `panelUpdate` 刷新。
+- 实测结果写入 `~/.config/cm4-panel/delay-cache.json`（`{节点名: [ms, ts]}`，保留 14 天），`read_core()` 每次刷新都会叠加，所以结果不会在 10 秒后被内核历史冲掉，面板重启也在；比 `auto-select.json` 的 `ts` 新时，节点行显示「本次实测 xxx ms / 超时」。
+- 内存：测试走主内核的 `/proxies/<name>/delay` 接口，实测期间常驻内存不变（约 410 MB / 1.8 GB），klipper 已删，无需再限量。
+
 ### 自动熄屏（5 分钟）
 
 「系统」页开关，状态存 `~/.config/cm4-panel/screen.json`，面板启动（`ready`）时重新应用。

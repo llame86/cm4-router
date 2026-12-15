@@ -15,6 +15,9 @@ AUTO=Path('/var/lib/cm4-core/auto-select.json')
 APPLIED=Path(os.path.expanduser('~/.config/cm4-panel/auto-applied'))
 SCREEN=Path(os.path.expanduser('~/.config/cm4-panel/screen.json'))
 SCREEN_IDLE=300
+DLY=Path(os.path.expanduser('~/.config/cm4-panel/delay-cache.json'))
+FAST_WORKERS=6
+JOB=[None]
 opener=build_opener(ProxyHandler({}))
 def api(path,method='GET',data=None,timeout=2):
     token=KEY.read_text().strip(); req=Request('http://127.0.0.1:19090'+path,method=method,headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},data=None if data is None else json.dumps(data).encode());
@@ -28,7 +31,7 @@ def safejs(fn,arg):
         if web.get_uri()==URI:web.evaluate_javascript('window.'+fn+' && window.'+fn+'('+json.dumps(arg,ensure_ascii=True)+')',-1,None,None,None,None,None)
         return False
     GLib.idle_add(post)
-state={'iface':'eth0','nodes':[],'groups':{},'subs':[],'mode':'rule','tun':False,'tunup':False,'tunexit':None,'points':[],'devices':[],'devnote':None,'auto':None,'netmode':None,'netmode_note':None,'uplink_dev':None,'lan_ip':None,'lan_gw':None,'router_host':None,'wired':None,'wifi':None,'wifi_hw':None,'wifi_saved':False,'wifi_saved_ssid':None,'wifi_radio':None,'cpu':None,'mem':None,'mempct':None,'screen':False}; ready=False; busy=threading.Lock(); router_url=None; mode_cache=None; mode_ts=0.0
+state={'iface':'eth0','nodes':[],'groups':{},'subs':[],'mode':'rule','tun':False,'tunup':False,'tunexit':None,'points':[],'devices':[],'devnote':None,'auto':None,'netmode':None,'netmode_note':None,'uplink_dev':None,'lan_ip':None,'lan_gw':None,'router_host':None,'wired':None,'wifi':None,'wifi_hw':None,'wifi_saved':False,'wifi_saved_ssid':None,'wifi_radio':None,'cpu':None,'mem':None,'mempct':None,'job':None,'screen':False}; ready=False; busy=threading.Lock(); router_url=None; mode_cache=None; mode_ts=0.0
 TUN_DEV='cm4tun'; tun_fail=0
 INFO=('剩余流量','已用流量','套餐到期','到期时间','过期时间','有效期至','距离下次','下次重置','流量重置','重置时间','过滤掉','已过滤','官网','网址','群组','频道','电报','telegram','邀请','注册','购买','续费','请勿','勿删','公告','客服','更新订阅','当前时间','节点数量','使用说明','点击查看')
 def read_public():
@@ -41,6 +44,18 @@ def read_auto():
         d=json.loads(AUTO.read_text())
         return d if isinstance(d.get('nodes'),dict) and d.get('ts') else None
     except Exception:return None
+def read_delay():
+    """Last manual delay sweep ({name: [ms, ts]}); read_core() overlays it on the core's history."""
+    try:
+        d=json.loads(DLY.read_text());return d if isinstance(d,dict) else {}
+    except Exception:return {}
+def save_delay(ms):
+    if not ms:return
+    ts=int(time.time());d=read_delay();cut=ts-14*86400
+    for n,v in ms.items():d[str(n)]=[int(v or 0),ts]
+    d={k:v for k,v in d.items() if isinstance(v,list) and len(v)==2 and isinstance(v[1],(int,float)) and v[1]>=cut}
+    try:DLY.parent.mkdir(parents=True,exist_ok=True);DLY.write_text(json.dumps(d,ensure_ascii=False))
+    except Exception as e:print('delay cache:',type(e).__name__,flush=True)
 def read_screen():
     """Whether the DSI panel blanks itself after five idle minutes."""
     try:return bool(json.loads(SCREEN.read_text()).get('auto'))
@@ -69,6 +84,10 @@ def read_core():
         for nd in nodes:
             got=vmap.get(nd['name'])
             if isinstance(got,dict):nd['tv']=int(got.get('tcp') or 0);nd['uv']=bool(got.get('udp'))
+        dm=read_delay()
+        for nd in nodes:
+            got=dm.get(nd['name'])
+            if isinstance(got,list) and len(got)==2 and got[0] is not None:nd['ms']=int(got[0]);nd['mts']=int(got[1])
         nodes.sort(key=lambda n:(not bool(re.search(r'新加坡|狮城|singapore|🇸🇬|\bsg\d*\b',n['name'],re.I)),n['ms'] or 999999,n['name']))
         # Master group first, then one group per subscription in the order the import service lists them.
         order={s.get('name'):i for i,s in enumerate(pub.get('subs',[]))}
@@ -395,16 +414,42 @@ def task(k,d):
                 state['tunexit']=info;text+='；代理连通，出口 '+info
             else:state['tunexit']=None
         else:
-            ns=[n['name'] for n in state['nodes'] if d.get('filter')!='Quest' or n['udp']][:24];
+            # Every node in the current filter. Testing only the first 24 made the rest look dead
+            # and hid whichever subscription happened to sort last; RAM is no longer the constraint.
+            ns=[n['name'] for n in state['nodes'] if d.get('filter')!='Quest' or n['udp']]
             if not ns:raise ValueError('empty')
             def test(n):
                 # 3.5 s was too tight for this provider under 4-way concurrency; failures looked like "untested".
                 try:return int(api('/proxies/'+quote(n,safe='')+'/delay?'+urlencode({'url':'https://www.gstatic.com/generate_204','timeout':5000} ),timeout=7).get('delay',0)) or 0
                 except Exception:return 0
-            safejs('panelResult','正在检测 %d 个节点的延时，不切换业务线路'%len(ns))
-            with concurrent.futures.ThreadPoolExecutor(max_workers=6 if k=='fast' else 1) as pool:ms=dict(zip(ns,pool.map(test,ns)))
+            workers=FAST_WORKERS if k=='fast' else 1
+            stop=threading.Event();JOB[0]=stop
+            job={'kind':k,'done':0,'total':len(ns),'ok':0,'started':int(time.time())}
+            state['job']=dict(job)
+            safejs('panelResult','正在检测 %d 个节点的延时，不切换业务线路；可点「停止测试」中断'%len(ns))
+            ms={};t0=time.monotonic()
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                futs={pool.submit(test,n):n for n in ns}
+                for fut in concurrent.futures.as_completed(futs):
+                    n=futs[fut]
+                    try:v=fut.result()
+                    except Exception:v=0
+                    ms[n]=v;job['done']+=1
+                    if v:job['ok']+=1
+                    if stop.is_set():
+                        for f2 in futs:f2.cancel()
+                        break
+                    if job['done']%workers==0 or job['done']==len(ns):
+                        state['job']=dict(job);safejs('panelUpdate',dict(state))
+            took=time.monotonic()-t0;stopped=job['done']<len(ns)
             passed=sum(1 for v in ms.values() if v)
-            text=f'延时检测完成：{passed}/{len(ns)} 个节点有响应'
+            if stopped:text=f'已停止测试：测完 {job["done"]}/{len(ns)} 个节点，其中 {passed} 个有响应'
+            else:
+                best=min(((v,n) for n,v in ms.items() if v),default=None)
+                # Flag emoji render as tofu boxes on the panel font; the list strips them too.
+                bname=re.sub(r'[^\u0000-\uFFFF]','',best[1]).strip() if best else ''
+                text=f'延时检测完成：{passed}/{len(ns)} 个节点有响应（{took:.0f} 秒）'+(f'，最快 {best[0]} ms · {bname}' if best else '')
+            save_delay(ms);JOB[0]=None;state['job']=None
         read_core()
         if k=='autoselect':
             rec=state.get('auto') or {}
@@ -605,6 +650,9 @@ def message(manager,m):
     except Exception:return
     if k=='ready':ready=True;state['screen']=read_screen();screen_apply();safejs('panelUpdate',dict(state));print('CM4_PANEL_READY',flush=True);background(start_check)
     elif k in ('rules','select','fast','serial','mode','organize','drop','autoselect','tun','unrelay','uplink'):background(lambda:task(k,d))
+    elif k=='stop':
+        ev=JOB[0]
+        if ev:ev.set();safejs('panelResult','正在停止测试…')
     elif k=='pair':open_pair(d.get('kind') or 'sub')
     elif k=='unpair' and pair:pair.stop()
     elif k=='terminal':terminal()
